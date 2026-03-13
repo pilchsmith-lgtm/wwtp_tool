@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>WWTP What-If Tool</title>
+
+<!-- PWA Manifest inline -->
+<link rel="manifest" href="data:application/manifest+json,{
+  %22name%22:%22WWTP%20What-If%20Scenario%20Tool%22,
+  %22short_name%22:%22WWTP%20Tool%22,
+  %22start_url%22:%22.%22,
+  %22display%22:%22standalone%22,
+  %22background_color%22:%22%23000000%22,
+  %22theme_color%22:%22%234e4e50%22,
+  %22icons%22:[{%22src%22:%22data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%20100%20100'%3E%3Crect%20width='100'%20height='100'%20rx='20'%20fill='%234e4e50'/%3E%3Ctext%20y='.9em'%20font-size='80'%20x='10'%3E💧%3C/text%3E%3C/svg%3E%22,%22sizes%22:%22192x192%22,%22type%22:%22image/svg+xml%22}]
+}"/>
+<meta name="theme-color" content="#4e4e50"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="black"/>
+<meta name="apple-mobile-web-app-title" content="WWTP Tool"/>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+
+<style>
+*{box-sizing:border-box;margin:0;padding:0;}
+body{font-family:sans-serif;background:#000;padding:24px 20px;}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:4px;border-radius:2px;outline:none;cursor:pointer;}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;border-radius:50%;background:#587a9d;cursor:pointer;}
+input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;background:#587a9d;cursor:pointer;border:none;}
+input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:#4e4e50;}
+.sep{height:1px;background:#4e4e50;margin:16px 0;border:none;}
+.chat-msg{padding:10px 14px;border-radius:12px;font-size:13px;line-height:1.5;max-width:85%;white-space:pre-wrap;}
+.chat-user{background:#2a2a2a;color:#a7a9ac;align-self:flex-end;}
+.chat-ai{background:#1e1a10;border:1px solid #5a4a20;color:#a7a9ac;align-self:flex-start;}
+.chat-input{width:100%;border:1.5px solid #4e4e50;border-radius:10px;padding:10px 12px;font-size:13px;outline:none;resize:none;font-family:sans-serif;background:#000;color:#a7a9ac;}
+.chat-input:focus{border-color:#587a9d;}
+.send-btn{background:#C8871A;color:#fff;border:none;border-radius:8px;padding:10px 18px;font-size:13px;cursor:pointer;font-weight:600;white-space:nowrap;}
+.send-btn:disabled{opacity:.5;cursor:not-allowed;}
+@media(max-width:700px){
+  .layout{flex-direction:column!important;}
+  .sticky-panel{position:static!important;width:100%!important;}
+}
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script>
+// Register inline service worker for offline support
+if ('serviceWorker' in navigator) {
+  const swCode = `
+    const CACHE = 'wwtp-v1';
+    const URLS = [
+      'https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js',
+      'https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js',
+      'https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js'
+    ];
+    self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(URLS))));
+    self.addEventListener('fetch', e => e.respondWith(caches.match(e.request).then(r => r || fetch(e.request))));
+  `;
+  const blob = new Blob([swCode], {type:'application/javascript'});
+  navigator.serviceWorker.register(URL.createObjectURL(blob));
+}
+</script>
+
+<script type="text/babel">
+const { useState, useEffect, useRef } = React;
+const AMBER = "#C8871A";
+const BLUE  = "#587a9d";
+const STORAGE_KEY = "wwtp-scenario-v1";
+
+const sliderRanges = {
+  flow:        { min:0,   max:250,   step:1,   default:10 },
+  cod:         { min:0,   max:10000, step:10,  default:500 },
+  tn:          { min:0,   max:500,   step:1,   default:50 },
+  nh3:         { min:0,   max:300,   step:1,   default:30 },
+  ss:          { min:0,   max:5000,  step:5,   default:100 },
+  mlss:        { min:0,   max:8000,  step:50,  default:3000 },
+  mlvss:       { min:0,   max:8000,  step:50,  default:2400 },
+  plantVol:    { min:100, max:20000, step:100, default:5000 },
+  rasFlow:     { min:0,   max:400,   step:1,   default:50 },
+  rasSolids:   { min:0,   max:15000, step:100, default:8000 },
+  wasFlow:     { min:0,   max:100,   step:0.5, default:10 },
+  imlr:        { min:0,   max:1000,  step:5,   default:200 },
+  effCod:      { min:0,   max:500,   step:1,   default:50 },
+  effTnSlider: { min:0,   max:100,   step:0.5, default:10 },
+  effNh3:      { min:0,   max:50,    step:0.5, default:5 },
+  effSs:       { min:0,   max:200,   step:1,   default:30 },
+};
+
+const defaultStream = () => ({ flow:10, cod:500, tn:50, nh3:30, ss:100 });
+const defaultBio    = () => ({ mlss:3000, mlvss:2400, plantVol:5000, rasFlow:50, rasSolids:8000, wasFlow:10, imlr:200 });
+const defaultEff    = () => ({ effCod:50, effTnSlider:10, effNh3:5, effSs:30 });
+
+function Slider({ label, unit, param, value, onChange, flex=1 }) {
+  const r = sliderRanges[param];
+  const pct = ((value - r.min) / (r.max - r.min)) * 100;
+  const track = `linear-gradient(to right, ${BLUE} 0%, ${BLUE} ${pct}%, #4e4e50 ${pct}%, #4e4e50 100%)`;
+  return (
+    <div style={{flex, minWidth:90}}>
+      <div style={{fontSize:12,color:"#a7a9ac",marginBottom:5}}>{label} <span style={{color:"#666"}}>{unit}</span></div>
+      <input type="range" min={r.min} max={r.max} step={r.step} value={value}
+        style={{background:track}} onChange={e => onChange(param, parseFloat(e.target.value))} />
+      <div style={{fontSize:12,color:BLUE,marginTop:2,fontWeight:600}}>
+        {value % 1 === 0 ? value.toLocaleString() : value.toFixed(1)}
+      </div>
+    </div>
+  );
+}
+
+const SL = ({c}) => <div style={{fontSize:13,fontWeight:600,color:"#a7a9ac",marginBottom:8}}>{c}</div>;
+
+function GroupBox({ label, children }) {
+  return (
+    <div style={{border:"2px solid #4e4e50",borderRadius:14,marginBottom:20,overflow:"hidden"}}>
+      <div style={{background:"#4e4e50",padding:"7px 16px"}}>
+        <span style={{color:"#a7a9ac",fontWeight:700,fontSize:14}}>{label}</span>
+      </div>
+      <div style={{padding:"16px 16px",background:"#000"}}>{children}</div>
+    </div>
+  );
+}
+
+function StreamRow({ name, values, onChange }) {
+  return (
+    <div style={{marginBottom:20}}>
+      <SL c={name} />
+      <div style={{display:"flex",gap:12,flexWrap:"wrap"}}>
+        {[["Flow","m³/h","flow"],["COD","mg/l","cod"],["TN","mg/l","tn"],["NH3","mg/l","nh3"],["SS","mg/l","ss"]]
+          .map(([l,u,p]) => <Slider key={p} label={l} unit={u} param={p} value={values[p]} onChange={onChange} />)}
+      </div>
+    </div>
+  );
+}
+
+function Tile({ label, unit, value, sub }) {
+  return (
+    <div style={{flex:1,border:"1.5px solid #4e4e50",borderRadius:8,padding:"6px 5px",textAlign:"center",minWidth:72}}>
+      <div style={{fontSize:10,color:"#a7a9ac",marginBottom:1,lineHeight:1.3}}>{label} <span style={{color:"#555"}}>{unit}</span></div>
+      <div style={{fontSize:15,fontWeight:700,color:BLUE,lineHeight:1.3}}>
+        {typeof value==="number" ? value.toLocaleString(undefined,{maximumFractionDigits:2}) : value}
+      </div>
+      {sub && <div style={{fontSize:9,color:"#555",marginTop:1,lineHeight:1.3}}>{sub}</div>}
+    </div>
+  );
+}
+
+function buildContext(streams, bio, eff, calcs) {
+  const s = (v,d=1) => typeof v==="number" ? v.toFixed(d) : v ?? "N/A";
+  return `You are an expert wastewater treatment process engineer. Current scenario:
+FEEDS: HC Flow=${s(streams.highCarbon.flow)}m³/h COD=${streams.highCarbon.cod} TN=${streams.highCarbon.tn} NH3=${streams.highCarbon.nh3} SS=${streams.highCarbon.ss}mg/l | ExAn Flow=${s(streams.exAnaerobic.flow)}m³/h COD=${streams.exAnaerobic.cod} TN=${streams.exAnaerobic.tn} NH3=${streams.exAnaerobic.nh3} SS=${streams.exAnaerobic.ss}mg/l | Cond Flow=${s(streams.condensate.flow)}m³/h COD=${streams.condensate.cod} TN=${streams.condensate.tn} NH3=${streams.condensate.nh3} SS=${streams.condensate.ss}mg/l
+BIOREACTOR: MLSS=${bio.mlss} MLVSS=${bio.mlvss}mg/l Vol=${bio.plantVol}m³ RAS=${bio.rasFlow}m³/h@${bio.rasSolids}mg/l WAS=${bio.wasFlow}m³/h IMLR=${bio.imlr}m³/h
+EFFLUENT: COD=${eff.effCod} TN=${eff.effTnSlider} NH3=${eff.effNh3} SS=${eff.effSs}mg/l
+OUTPUTS: Flow=${s(calcs.totalFlow_m3d)}m³/d COD=${s(calcs.totalCOD_kgd)}kg/d TN=${s(calcs.totalTN_kgd)}kg/d NH3=${s(calcs.totalNH3_kgd)}kg/d SS=${s(calcs.totalSS_kgd)}kg/d | F/M=${s(calcs.fm,3)} COD:TN=${s(calcs.codTn,1)} SRT=${s(calcs.sludgeAge,1)}d VSS/TSS=${calcs.vssVss} RAS%=${calcs.rasRatio} Recycle=${calcs.totalRecycleRatio} EffTN=${s(calcs.effTN,1)}mg/l O2=${s(calcs.O2_total,0)}kg/d
+Answer concisely and professionally.`;
+}
+
+function App() {
+  const [streams, setStreams] = useState({ highCarbon:defaultStream(), exAnaerobic:defaultStream(), condensate:defaultStream() });
+  const [bio, setBio] = useState(defaultBio());
+  const [eff, setEff] = useState(defaultEff());
+  const [chatHistory, setChatHistory] = useState([]);
+  const [input, setInput] = useState("");
+  const [thinking, setThinking] = useState(false);
+  const chatEndRef = useRef(null);
+
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY)||"{}");
+      if(saved.streams) setStreams(saved.streams);
+      if(saved.bio)     setBio(saved.bio);
+      if(saved.eff)     setEff(saved.eff);
+    } catch(_){}
+  },[]);
+
+  useEffect(() => {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify({streams,bio,eff})); } catch(_){}
+  },[streams,bio,eff]);
+
+  useEffect(() => { chatEndRef.current?.scrollIntoView({behavior:"smooth"}); },[chatHistory,thinking]);
+
+  const handleStream = key => (param,val) => setStreams(prev=>({...prev,[key]:{...prev[key],[param]:val}}));
+  const handleBio = (p,v) => setBio(prev=>({...prev,[p]:v}));
+  const handleEff = (p,v) => setEff(prev=>({...prev,[p]:v}));
+
+  const all = Object.values(streams);
+  const totalFlow_m3h = all.reduce((s,st)=>s+st.flow,0);
+  const totalFlow_m3d = totalFlow_m3h*24;
+  const totalCOD_kgd  = all.reduce((s,st)=>s+st.flow*st.cod*24/1000,0);
+  const totalTN_kgd   = all.reduce((s,st)=>s+st.flow*st.tn*24/1000,0);
+  const totalNH3_kgd  = all.reduce((s,st)=>s+st.flow*st.nh3*24/1000,0);
+  const totalSS_kgd   = all.reduce((s,st)=>s+st.flow*st.ss*24/1000,0);
+  const avg = p => totalFlow_m3h>0 ? all.reduce((s,st)=>s+st.flow*st[p],0)/totalFlow_m3h : 0;
+  const avgTN=avg("tn"),avgCOD=avg("cod"),avgNH3=avg("nh3"),avgSS=avg("ss");
+  const vssVss = bio.mlss>0?(bio.mlvss/bio.mlss*100).toFixed(0)+"%":"—";
+  const rasRatio = totalFlow_m3h>0?(bio.rasFlow/totalFlow_m3h*100).toFixed(0)+"%":"—";
+  const totalRecycle = bio.imlr+bio.rasFlow;
+  const totalRecycleRatio = totalFlow_m3h>0?(totalRecycle/totalFlow_m3h).toFixed(1)+"x Q":"—";
+  const sludgeInv = bio.mlss*bio.plantVol/1000;
+  const mlvssInv  = bio.mlvss*bio.plantVol/1000;
+  const wasFlow_m3d = bio.wasFlow*24;
+  const sludgeAge = wasFlow_m3d>0&&bio.rasSolids>0 ? sludgeInv/(wasFlow_m3d*bio.rasSolids/1000) : null;
+  const fm    = mlvssInv>0 ? totalCOD_kgd/mlvssInv : null;
+  const codTn = totalTN_kgd>0 ? totalCOD_kgd/totalTN_kgd : null;
+  const effTN = totalFlow_m3h>0 ? avgTN/(1+totalRecycle/totalFlow_m3h) : null;
+  const COD_rem   = Math.max(0,totalCOD_kgd-(eff.effCod*totalFlow_m3d/1000));
+  const NH3_nit   = Math.max(0,totalNH3_kgd-(eff.effNh3*totalFlow_m3d/1000));
+  const NO3_denit = Math.max(0,NH3_nit-Math.max(0,(eff.effTnSlider-eff.effNh3)*totalFlow_m3d/1000));
+  const Px_vss    = sludgeAge>0 ? mlvssInv/sludgeAge : wasFlow_m3d*bio.rasSolids*(bio.mlvss/(bio.mlss||1))/1000;
+  const O2_total  = Math.max(0,Math.max(0,COD_rem-1.42*Px_vss)+4.57*NH3_nit-2.86*NO3_denit);
+  const pct = (ev,fa) => fa>0?Math.max(0,(1-ev/fa)*100).toFixed(1):"—";
+  const calcs = {totalFlow_m3d,totalCOD_kgd,totalTN_kgd,totalNH3_kgd,totalSS_kgd,fm,codTn,sludgeAge,vssVss,rasRatio,totalRecycleRatio,effTN,O2_total};
+
+  const sendMessage = async () => {
+    const msg = input.trim();
+    if(!msg||thinking) return;
+    const newHistory = [...chatHistory,{role:"user",content:msg}];
+    setChatHistory(newHistory); setInput(""); setThinking(true);
+    try {
+      const res = await fetch("https://api.anthropic.com/v1/messages",{
+        method:"POST",
+        headers:{"Content-Type":"application/json","anthropic-dangerous-direct-browser-access":"true"},
+        body:JSON.stringify({model:"claude-sonnet-4-6",max_tokens:1000,system:buildContext(streams,bio,eff,calcs),messages:newHistory.map(m=>({role:m.role,content:m.content}))})
+      });
+      if(!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      setChatHistory([...newHistory,{role:"assistant",content:data.content?.map(b=>b.text||"").join("")||"No response."}]);
+    } catch(e) {
+      setChatHistory([...newHistory,{role:"assistant",content:"Error contacting Claude. Please try again."}]);
+    }
+    setThinking(false);
+  };
+
+  const onKey = e => { if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();sendMessage();} };
+
+  const streamDefs = [
+    {key:"highCarbon",name:"High Carbon Feed"},
+    {key:"exAnaerobic",name:"Ex Anaerobic"},
+    {key:"condensate",name:"Condensate"},
+  ];
+
+  return (
+    <div style={{fontFamily:"sans-serif",background:"#000",minHeight:"100vh"}}>
+      <div style={{marginBottom:20}}>
+        <h1 style={{fontSize:20,fontWeight:700,color:"#a7a9ac",marginBottom:4}}>WWTP What-If Scenario Tool</h1>
+        <p style={{fontSize:12,color:"#666"}}>Adjust parameters to model plant performance in real time.</p>
+      </div>
+
+      <div className="layout" style={{display:"flex",gap:20,alignItems:"flex-start"}}>
+
+        {/* LEFT */}
+        <div style={{flex:1,minWidth:0}}>
+          <GroupBox label="Feed Streams">
+            {streamDefs.map(({key,name})=>(
+              <StreamRow key={key} name={name} values={streams[key]} onChange={handleStream(key)} />
+            ))}
+          </GroupBox>
+
+          <GroupBox label="Bioreactor">
+            <div style={{marginBottom:16}}>
+              <SL c="Mixed Liquor" />
+              <div style={{display:"flex",gap:12,flexWrap:"wrap"}}>
+                <Slider label="MLSS" unit="mg/l" param="mlss" value={bio.mlss} onChange={handleBio}/>
+                <Slider label="MLVSS" unit="mg/l" param="mlvss" value={bio.mlvss} onChange={handleBio}/>
+                <Slider label="Volume" unit="m³" param="plantVol" value={bio.plantVol} onChange={handleBio}/>
+              </div>
+            </div>
+            <hr className="sep"/>
+            <div style={{marginBottom:16}}>
+              <SL c="RAS / WAS" />
+              <div style={{display:"flex",gap:12,flexWrap:"wrap"}}>
+                <Slider label="RAS Flow" unit="m³/h" param="rasFlow" value={bio.rasFlow} onChange={handleBio}/>
+                <Slider label="RAS Solids" unit="mg/l" param="rasSolids" value={bio.rasSolids} onChange={handleBio}/>
+                <Slider label="WAS Flow" unit="m³/h" param="wasFlow" value={bio.wasFlow} onChange={handleBio}/>
+              </div>
+            </div>
+            <hr className="sep"/>
+            <div>
+              <SL c="Internal Mixed Liquor Recycle (IMLR)" />
+              <div style={{display:"flex",gap:12}}>
+                <Slider label="IMLR Flow" unit="m³/h" param="imlr" value={bio.imlr} onChange={handleBio}/>
+                <div style={{flex:2}}/>
+              </div>
+            </div>
+          </GroupBox>
+
+          <GroupBox label="Treated Water Quality">
+            <div style={{display:"flex",gap:12,flexWrap:"wrap"}}>
+              <Slider label="COD" unit="mg/l" param="effCod" value={eff.effCod} onChange={handleEff}/>
+              <Slider label="TN" unit="mg/l" param="effTnSlider" value={eff.effTnSlider} onChange={handleEff}/>
+              <Slider label="NH3" unit="mg/l" param="effNh3" value={eff.effNh3} onChange={handleEff}/>
+              <Slider label="SS" unit="mg/l" param="effSs" value={eff.effSs} onChange={handleEff}/>
+            </div>
+            <div style={{display:"flex",gap:6,marginTop:14,flexWrap:"wrap"}}>
+              <Tile label="COD Removal" unit="%" value={pct(eff.effCod,avgCOD)} sub="vs feed"/>
+              <Tile label="TN Removal"  unit="%" value={pct(eff.effTnSlider,avgTN)} sub="vs feed"/>
+              <Tile label="NH3 Removal" unit="%" value={pct(eff.effNh3,avgNH3)} sub="vs feed"/>
+              <Tile label="SS Removal"  unit="%" value={pct(eff.effSs,avgSS)} sub="vs feed"/>
+            </div>
+          </GroupBox>
+
+          {/* Ask Claude */}
+          <div>
+            <div style={{fontSize:15,fontWeight:700,color:"#a7a9ac",marginBottom:4}}>Ask Claude</div>
+            <div style={{fontSize:12,color:"#666",marginBottom:12}}>Ask process engineering questions about your current scenario.</div>
+            <div style={{border:"1.5px solid #4e4e50",borderRadius:14,overflow:"hidden",display:"flex",flexDirection:"column",height:280}}>
+              <div style={{flex:1,overflowY:"auto",padding:12,display:"flex",flexDirection:"column",gap:8,background:"#000"}}>
+                {chatHistory.length===0&&<div style={{fontSize:13,color:"#4e4e50",textAlign:"center",marginTop:60}}>Ask a question about your scenario…</div>}
+                {chatHistory.map((m,i)=>(
+                  <div key={i} className={`chat-msg ${m.role==="user"?"chat-user":"chat-ai"}`}>{m.content}</div>
+                ))}
+                {thinking&&<div className="chat-msg chat-ai" style={{color:"#666",fontStyle:"italic"}}>Thinking…</div>}
+                <div ref={chatEndRef}/>
+              </div>
+              <div style={{padding:"8px 10px",borderTop:"1px solid #4e4e50",background:"#000",display:"flex",gap:8}}>
+                <textarea className="chat-input" rows={2} placeholder="e.g. Is my COD:TN ratio sufficient for denitrification?"
+                  value={input} onChange={e=>setInput(e.target.value)} onKeyDown={onKey}/>
+                <button className="send-btn" onClick={sendMessage} disabled={thinking||!input.trim()}>Send</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* RIGHT: sticky outputs */}
+        <div className="sticky-panel" style={{width:280,flexShrink:0,position:"sticky",top:16}}>
+          <div style={{border:"2px solid #4e4e50",borderRadius:14,overflow:"hidden",background:"#000"}}>
+            <div style={{background:"#4e4e50",padding:"7px 14px"}}>
+              <span style={{color:"#a7a9ac",fontWeight:700,fontSize:14}}>Calculated Outputs</span>
+            </div>
+            <div style={{padding:"10px 10px"}}>
+              <div style={{fontSize:10,fontWeight:700,color:"#a7a9ac",textTransform:"uppercase",letterSpacing:0.5,marginBottom:5}}>Loading Rates</div>
+              <div style={{display:"flex",flexWrap:"wrap",gap:4,marginBottom:6}}>
+                <Tile label="Flow" unit="m³/d" value={totalFlow_m3d}/>
+                <Tile label="COD"  unit="kg/d" value={totalCOD_kgd}/>
+                <Tile label="TN"   unit="kg/d" value={totalTN_kgd}/>
+                <Tile label="NH3"  unit="kg/d" value={totalNH3_kgd}/>
+                <Tile label="SS"   unit="kg/d" value={totalSS_kgd}/>
+              </div>
+              <hr className="sep" style={{margin:"6px 0"}}/>
+              <div style={{fontSize:10,fontWeight:700,color:"#a7a9ac",textTransform:"uppercase",letterSpacing:0.5,marginBottom:5}}>Bioreactor</div>
+              <div style={{display:"flex",flexWrap:"wrap",gap:4}}>
+                <Tile label="COD F/M"       unit="kg/kg·d" value={fm!==null?fm:"—"} sub="COD/MLVSS"/>
+                <Tile label="COD:TN"        unit=""         value={codTn!==null?codTn.toFixed(1):"—"} sub="feed ratio"/>
+                <Tile label="Sludge Age"    unit="days"     value={sludgeAge!==null?sludgeAge:"—"} sub="SRT via WAS"/>
+                <Tile label="VSS/TSS"       unit=""         value={vssVss} sub="MLVSS fraction"/>
+                <Tile label="RAS Ratio"     unit=""         value={rasRatio} sub="% of inflow"/>
+                <Tile label="Total Recycle" unit=""         value={totalRecycleRatio} sub="IMLR+RAS"/>
+                <Tile label="Effluent TN"   unit="mg/l"     value={effTN!==null?effTN.toFixed(1):"—"} sub="theoretical (L-E)"/>
+                <Tile label="O₂ Required"   unit="kg/d"     value={O2_total.toFixed(0)} sub="nitrif+C−denit"/>
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+</script>
+</body>
+</html>
